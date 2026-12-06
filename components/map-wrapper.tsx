@@ -1,7 +1,7 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import type { LocationData } from "@/lib/types"
+import type { LocationData, MapPin, RideRequest } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
 
 interface MapProps {
@@ -9,6 +9,10 @@ interface MapProps {
   plannedRoute?: [number, number][]
   onMapReady?: (map: LeafletMap) => void
   userLocation?: { lat: number; lng: number } | null
+  pins?: MapPin[]
+  onMapClick?: (location: { lat: number; lng: number }) => void
+  onPinClick?: (pin: MapPin) => void
+  rideRequests?: RideRequest[]
 }
 
 const Map = dynamic(() => import("@/components/map"), {

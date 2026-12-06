@@ -1,0 +1,21 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null && request.auth.uid in [
+        "r41mnTlgkld8f4K9iSzqjKXVGzB2",
+        "8HmKKzdeFlhmw4IcMUNC3yx1YpQ2",
+        "2r61vN8Hq7T7UE1AeFaqkJATkdx1"
+      ];
+    }
+
+    match /map-pins/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

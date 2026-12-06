@@ -5,8 +5,8 @@ import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
 import { PassengerCount } from "@/components/passenger-count"
 import { RouteInfo } from "@/components/route-info"
-import { getRealtimeLocations, getSavedRoute, getCurrentScheduleStatus, getDateCollections, getAllLocationsFromCollection } from "@/lib/firebase"
-import type { LocationData, DaySchedule } from "@/lib/types"
+import { createRideRequest, getMapPins, getRealtimeLocations, getSavedRoute, getCurrentScheduleStatus, getDateCollections, getVehicleState } from "@/lib/firebase"
+import type { LocationData, MapPin, DaySchedule, RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
 
 export default function Home() {
@@ -14,6 +14,12 @@ export default function Home() {
   const [map, setMap] = useState<LeafletMap | null>(null)
   const [collectionName, setCollectionName] = useState<string>("")
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null)
+  const [vehicleState, setVehicleState] = useState<VehicleState | null>(null)
+  const [now, setNow] = useState(Date.now())
+  const [pins, setPins] = useState<MapPin[]>([])
+  const [myRideRequest, setMyRideRequest] = useState<RideRequest | null>(null)
+  const rideRequestActive = myRideRequest !== null && Date.parse(myRideRequest.expiresAt) > now
+  const [locationError, setLocationError] = useState("")
   const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
   const [currentSchedule, setCurrentSchedule] = useState<DaySchedule | null>(null)
   const [isOperating, setIsOperating] = useState<boolean>(false)
@@ -25,6 +31,31 @@ export default function Home() {
     startLocation: string
     routeType: "循環ルート" | "フリー運行"
   } | null>(null)
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem("myRideRequest")
+    if (!stored) return
+    try {
+      const request = JSON.parse(stored) as RideRequest
+      if (Date.parse(request.expiresAt) > Date.now()) setMyRideRequest(request)
+      else window.localStorage.removeItem("myRideRequest")
+    } catch {
+      window.localStorage.removeItem("myRideRequest")
+    }
+  }, [])
+
+  useEffect(() => {
+    const unsubscribePins = getMapPins(setPins)
+    const unsubscribeVehicle = getVehicleState(setVehicleState, () => {
+      setLocationError("車両の現在地を読み込めません。FirebaseのFirestoreルールを確認してください。")
+    })
+    const clock = window.setInterval(() => setNow(Date.now()), 5000)
+    return () => {
+      unsubscribePins()
+      unsubscribeVehicle()
+      window.clearInterval(clock)
+    }
+  }, [])
 
   // 今日の日付から最新のコレクション名を自動選択
   useEffect(() => {
@@ -62,49 +93,14 @@ export default function Home() {
           const latestCollection = sortedCollections[0]
           setCollectionName(latestCollection)
         } else {
-          // date-indexに登録されていない場合、最大10個まで試行
-          // 20251212, 20251212_2, 20251212_3... の順に試して、データが存在する最初のコレクションを使用
-          let foundCollection: string | null = null
-          
-          // まず基本のコレクション名を試す
-          const baseCollection = todayDatePrefix
-          try {
-            const testLocations = await getAllLocationsFromCollection(baseCollection)
-            if (testLocations.length > 0) {
-              foundCollection = baseCollection
-            }
-          } catch (error) {
-            // コレクションが存在しない場合は次のを試す
-          }
-          
-          // データが見つからない場合、_2, _3... を順に試す
-          // 最新のコレクションを選択するため、大きい番号から試す
-          if (!foundCollection) {
-            for (let i = 10; i >= 2; i--) {
-              const testCollection = `${todayDatePrefix}_${i}`
-              try {
-                const testLocations = await getAllLocationsFromCollection(testCollection)
-                if (testLocations.length > 0) {
-                  foundCollection = testCollection
-                  break
-                }
-              } catch (error) {
-                // コレクションが存在しない場合は次のを試す
-                continue
-              }
-            }
-          }
-          
-          if (foundCollection) {
-            setCollectionName(foundCollection)
-          } else {
-            // どのコレクションにもデータがない場合、基本のコレクション名を使用
-            setCollectionName(todayDatePrefix)
-          }
+          // Rulesで登録済み運行IDだけが読めるため、未登録コレクションは購読しない。
+          setCollectionName("")
+          setLocations([])
         }
       } catch (error) {
-        // エラー時は、今日の日付のコレクション名を使用（フォールバック）
-        setCollectionName(todayDatePrefix)
+        console.error("[Firebase] 運行ID一覧の取得に失敗しました:", error)
+        setCollectionName("")
+        setLocations([])
       }
     }
     
@@ -117,38 +113,16 @@ export default function Home() {
 
     const unsubscribe = getRealtimeLocations(collectionName, (newLocations) => {
       setLocations(newLocations)
+      setLocationError("")
+    }, (error) => {
+      setLocations([])
+      setLocationError(error.code === "permission-denied" ? "位置情報の閲覧権限がありません。date-index/dates に今日の運行IDが登録されているか確認してください。" : "Firestoreから位置情報を取得できませんでした。")
     })
 
     return () => {
       unsubscribe()
     }
   }, [collectionName])
-
-  useEffect(() => {
-    if ("geolocation" in navigator) {
-      const watchId = navigator.geolocation.watchPosition(
-        (position) => {
-          const location = {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-          }
-          setUserLocation(location)
-        },
-        (error) => {
-          // エラーは無視（位置情報が取得できない場合でもアプリは動作する）
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0,
-        },
-      )
-
-      return () => {
-        navigator.geolocation.clearWatch(watchId)
-      }
-    }
-  }, [])
 
   useEffect(() => {
     let startTimer: NodeJS.Timeout | null = null
@@ -287,6 +261,7 @@ export default function Home() {
               lng: position.coords.longitude,
             }
             setUserLocation(newLocation)
+            setLocationError("")
             map.setView([newLocation.lat, newLocation.lng], 16)
           },
           (error) => {
@@ -298,35 +273,78 @@ export default function Home() {
             } else if (error.code === 3) {
               console.error("[v0] Location request timeout")
             }
-            alert("位置情報の取得に失敗しました")
+            const message = error.code === 1
+              ? "ブラウザの位置情報利用が許可されていません。サイト設定で位置情報を許可してください。"
+              : error.code === 2
+                ? "現在地を取得できません。端末の位置情報とWi-Fiを確認してください。"
+                : "現在地の取得がタイムアウトしました。もう一度お試しください。"
+            setLocationError(message)
+            alert(message)
           },
         )
       } else {
-        alert("このブラウザは位置情報に対応していません")
+        const message = "このブラウザは位置情報に対応していません。"
+        setLocationError(message)
+        alert(message)
       }
     }
   }, [map, userLocation])
 
-  // 車両の現在位置を中心に
-  const handleVehicleLocation = useCallback(() => {
-    if (!map || locations.length === 0) {
-      return
+  const handleRideRequest = useCallback(async () => {
+    if (rideRequestActive) return
+    let location = userLocation
+    if (!location) {
+      try {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 })
+        })
+        location = { lat: position.coords.latitude, lng: position.coords.longitude }
+        setUserLocation(location)
+      } catch {
+        setLocationError("乗車希望には現在地の許可が必要です。")
+        return
+      }
     }
+    try {
+      const request = await createRideRequest(location.lat, location.lng)
+      setMyRideRequest(request)
+      window.localStorage.setItem("myRideRequest", JSON.stringify(request))
+      setLocationError("")
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      const message = code === "auth/operation-not-allowed"
+        ? "Firebase Authenticationで匿名認証を有効にしてください。"
+        : code === "permission-denied"
+          ? "乗車希望の保存権限がありません。Firestoreのセキュリティルールを設定してください。"
+          : code?.startsWith("auth/")
+            ? "Firebase Authenticationの設定を確認してください。"
+            : "乗車希望を送信できませんでした。通信状況とFirebaseの設定を確認して再度お試しください。"
+      setLocationError(message)
+    }
+  }, [rideRequestActive, userLocation])
 
-    const latestLocation = locations[locations.length - 1]
-    map.setView([latestLocation.latitude, latestLocation.longitude], 16)
-  }, [map, locations])
+  const currentVehicleLocations = vehicleState
+    ? now - Date.parse(vehicleState.updatedAt) <= 30000 ? [{ ...vehicleState, timestamp: vehicleState.updatedAt }] : []
+    : isOperating ? locations : []
 
   return (
     <main className="w-full h-screen relative overflow-hidden">
       <div className="absolute inset-0" style={{ zIndex: 1 }}>
         <MapWrapper
-          locations={isOperating ? locations : []}
+          locations={currentVehicleLocations}
           onMapReady={setMap}
           userLocation={userLocation}
           plannedRoute={plannedRoute} // Simplified - route already controlled by useEffect
+          pins={pins}
+          rideRequests={rideRequestActive && myRideRequest ? [myRideRequest] : []}
         />
       </div>
+
+      {locationError && (
+        <div style={{ position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 10001, maxWidth: "min(90vw, 640px)", padding: "10px 14px", borderRadius: 8, background: "#fff7ed", border: "1px solid #fb923c", color: "#9a3412", fontSize: 13, boxShadow: "0 2px 8px rgba(0,0,0,.16)" }}>
+          {locationError}
+        </div>
+      )}
 
       {!isOperating && nextOperation && (
         <div
@@ -365,6 +383,34 @@ export default function Home() {
         </div>
       )}
 
+      <div
+        style={{
+          position: "fixed",
+          top: 16,
+          left: 16,
+          zIndex: 9999,
+          width: 250,
+          pointerEvents: "auto",
+        }}
+      >
+        <div style={{ background: "white", borderRadius: 10, padding: 12, boxShadow: "0 2px 10px rgba(0,0,0,.2)" }}>
+          <strong>乗車希望</strong>
+          <div style={{ marginTop: 8, fontSize: 13 }}>ボタンを押すと現在地を車内端末へ共有します。</div>
+          <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5, color: "#64748b" }}>送信した地点は車内端末だけに共有され、15分後に自動で削除されます。</div>
+          <button
+            type="button"
+            onClick={() => void handleRideRequest()}
+            disabled={rideRequestActive}
+            style={{ width: "100%", marginTop: 12, padding: "10px 12px", border: 0, borderRadius: 8, background: rideRequestActive ? "#94a3b8" : "#f97316", color: "white", fontWeight: 700, cursor: rideRequestActive ? "default" : "pointer" }}
+          >
+            {rideRequestActive ? "乗車希望中（15分）" : "乗りたいボタン"}
+          </button>
+          <a href="/operator/login" style={{ display: "block", marginTop: 12, textAlign: "right", color: "#475569", fontSize: 12, textDecoration: "underline" }}>
+            車内端末ログイン
+          </a>
+        </div>
+      </div>
+
       {isOperating && (
         <div
           style={{
@@ -388,7 +434,7 @@ export default function Home() {
           pointerEvents: "auto",
         }}
       >
-        <ZoomControls map={map} onUserLocation={handleUserLocation} onVehicleLocation={handleVehicleLocation} />
+        <ZoomControls map={map} onUserLocation={handleUserLocation} />
       </div>
 
       {isOperating && (

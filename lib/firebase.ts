@@ -1,17 +1,25 @@
 import { initializeApp, getApps } from "firebase/app"
+import { getAuth, signInAnonymously, signInWithEmailAndPassword, signOut } from "firebase/auth"
 import {
   getFirestore,
   collection,
+  addDoc,
   query,
   orderBy,
   onSnapshot,
   Timestamp,
   doc,
+  deleteDoc,
+  updateDoc,
   getDoc,
   getDocs,
   setDoc,
+  where,
+  limit,
+  writeBatch,
+  onSnapshot as listenToDocument,
 } from "firebase/firestore"
-import type { LocationData, SavedRoute, ActiveRouteSettings, DaySchedule, MonthSchedule } from "./types"
+import type { LocationData, MapPin, RideRequest, SavedRoute, ActiveRouteSettings, DaySchedule, MonthSchedule, VehicleState } from "./types"
 import { simplifyRoute, removeDuplicatePoints, snapToRoads } from "./utils/simplify-route"
 
 const firebaseConfig = {
@@ -27,12 +35,196 @@ const firebaseConfig = {
 // Initialize Firebase (singleton pattern)
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0]
 const db = getFirestore(app)
+export const auth = getAuth(app)
 
 export { app, db }
+
+export async function ensurePassengerSession(): Promise<string> {
+  const user = auth.currentUser ?? (await signInAnonymously(auth)).user
+  return user.uid
+}
+
+export async function signInOperator(username: string, password: string): Promise<void> {
+  if (username.trim().toLowerCase() !== "makuhari") {
+    throw new Error("管理者ユーザー名が正しくありません")
+  }
+  await signInWithEmailAndPassword(auth, "makuhari@grsl-tracker.local", password)
+}
+
+export async function signOutOperator(): Promise<void> {
+  await signOut(auth)
+}
+
+export async function getOperatorRole(uid: string): Promise<"admin" | "vehicle" | null> {
+  if ((await getDoc(doc(db, "operator-users", uid))).exists()) return "admin"
+  if ((await getDoc(doc(db, "vehicle-users", uid))).exists()) return "vehicle"
+  return null
+}
+
+export function getMapPins(
+  callback: (pins: MapPin[]) => void,
+  onError?: (error: { code?: string; message?: string }) => void,
+): () => void {
+  const pinsQuery = query(collection(db, "map-pins"), orderBy("createdAt", "desc"))
+
+  return onSnapshot(
+    pinsQuery,
+    (snapshot) => {
+      const pins = snapshot.docs.map((pinDoc) => {
+        const data = pinDoc.data()
+        const createdAt = data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : String(data.createdAt)
+        return {
+          id: pinDoc.id,
+          latitude: Number(data.latitude),
+          longitude: Number(data.longitude),
+          buildingName: String(data.buildingName || data.name || "名称未設定"),
+          description: String(data.description || ""),
+          photoUrl: data.photoUrl ? String(data.photoUrl) : undefined,
+          createdAt,
+        }
+      })
+      callback(pins)
+    },
+    (error) => {
+      console.error("[Firebase] Map pins error:", error)
+      onError?.(error)
+    },
+  )
+}
+
+export async function addMapPin(
+  latitude: number,
+  longitude: number,
+  buildingName: string,
+  description: string,
+): Promise<void> {
+  await addDoc(collection(db, "map-pins"), {
+    latitude,
+    longitude,
+    buildingName: buildingName.trim(),
+    description: description.trim(),
+    createdAt: Timestamp.now(),
+  })
+}
+
+export async function updateMapPin(
+  pinId: string,
+  buildingName: string,
+  description: string,
+): Promise<void> {
+  await updateDoc(doc(db, "map-pins", pinId), {
+    buildingName: buildingName.trim(),
+    description: description.trim(),
+    updatedAt: Timestamp.now(),
+  })
+}
+
+export async function deleteMapPin(pinId: string): Promise<void> {
+  await deleteDoc(doc(db, "map-pins", pinId))
+}
+
+export async function createRideRequest(latitude: number, longitude: number): Promise<RideRequest> {
+  const createdAt = Timestamp.now()
+  const expiresAt = Timestamp.fromMillis(Date.now() + 15 * 60 * 1000)
+  const ownerUid = await ensurePassengerSession()
+  const request = await addDoc(collection(db, "ride-requests"), {
+    latitude,
+    longitude,
+    status: "active",
+    ownerUid,
+    createdAt,
+    expiresAt,
+  })
+  return {
+    id: request.id,
+    latitude,
+    longitude,
+    status: "active",
+    ownerUid,
+    createdAt: createdAt.toDate().toISOString(),
+    expiresAt: expiresAt.toDate().toISOString(),
+  }
+}
+
+export function getActiveRideRequests(
+  callback: (requests: RideRequest[]) => void,
+  onError?: (error: { code?: string; message?: string }) => void,
+): () => void {
+  const requestsQuery = query(collection(db, "ride-requests"), orderBy("createdAt", "desc"))
+  return onSnapshot(requestsQuery, (snapshot) => {
+    const now = Date.now()
+    const requests = snapshot.docs
+      .map((requestDoc) => {
+        const data = requestDoc.data()
+        const createdAt = data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : String(data.createdAt)
+        const expiresAt = data.expiresAt instanceof Timestamp ? data.expiresAt.toDate().toISOString() : String(data.expiresAt)
+        return {
+          id: requestDoc.id,
+          latitude: Number(data.latitude),
+          longitude: Number(data.longitude),
+          status: data.status as RideRequest["status"],
+          ownerUid: String(data.ownerUid || ""),
+          createdAt,
+          expiresAt,
+        }
+      })
+      .filter((request) => request.status === "active" && Date.parse(request.expiresAt) > now)
+    callback(requests)
+  }, onError)
+}
+
+export async function publishVehicleState(location: Omit<VehicleState, "updatedAt">): Promise<void> {
+  await setDoc(doc(db, "vehicle-state", "current"), {
+    ...location,
+    updatedAt: Timestamp.now(),
+  })
+}
+
+export function getVehicleState(
+  callback: (state: VehicleState | null) => void,
+  onError?: (error: { code?: string; message?: string }) => void,
+): () => void {
+  return listenToDocument(
+    doc(db, "vehicle-state", "current"),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        callback(null)
+        return
+      }
+      const data = snapshot.data()
+      const updatedAt = data.updatedAt instanceof Timestamp
+        ? data.updatedAt.toDate().toISOString()
+        : String(data.updatedAt ?? "")
+      callback({
+        latitude: Number(data.latitude),
+        longitude: Number(data.longitude),
+        ...(typeof data.heading === "number" ? { heading: data.heading } : {}),
+        ...(typeof data.speed === "number" ? { speed: data.speed } : {}),
+        ...(typeof data.accuracy === "number" ? { accuracy: data.accuracy } : {}),
+        updatedAt,
+      })
+    },
+    onError,
+  )
+}
+
+export async function deleteExpiredRideRequests(): Promise<void> {
+  const expiredQuery = query(
+    collection(db, "ride-requests"),
+    where("expiresAt", "<=", Timestamp.now()),
+    limit(450),
+  )
+  const expired = await getDocs(expiredQuery)
+  if (expired.empty) return
+  const batch = writeBatch(db)
+  expired.docs.forEach((requestDoc) => batch.delete(requestDoc.ref))
+  await batch.commit()
+}
 
 export function getRealtimeLocations(
   collectionName: string,
   callback: (locations: LocationData[]) => void,
+  onError?: (error: { code?: string; message?: string }) => void,
 ): () => void {
   const locationsRef = collection(db, collectionName)
   const q = query(locationsRef, orderBy("timestamp", "asc"))
@@ -57,6 +249,7 @@ export function getRealtimeLocations(
     },
     (error) => {
       console.error("[v0] Firestore error:", error)
+      onError?.(error)
     },
   )
 

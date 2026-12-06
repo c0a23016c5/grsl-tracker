@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.uid in [
+        "r41mnTlgkld8f4K9iSzqjKXVGzB2",
+        "8HmKKzdeFlhmw4IcMUNC3yx1YpQ2",
+        "2r61vN8Hq7T7UE1AeFaqkJATkdx1"
+      ];
+    }
+
+    function isGpsDevice() {
+      return signedIn() && request.auth.uid == "KDlpKZd9CsRHfiQWvIOMTtzCAZo1";
+    }
+
+    function isVehicle() {
+      return isGpsDevice()
+        || (signedIn() && exists(/databases/$(database)/documents/vehicle-users/$(request.auth.uid)));
+    }
+
+    function isRunId(runId) {
+      return runId.matches('^[0-9]{8}(_[0-9]{6}_[0-9a-f]{32}|_[0-9]+)?$');
+    }
+
+    function isTrackedLocationCollection(collectionName) {
+      return isRunId(collectionName)
+        && exists(/databases/$(database)/documents/date-index/dates)
+        && get(/databases/$(database)/documents/date-index/dates).data.dateList is list
+        && collectionName in get(/databases/$(database)/documents/date-index/dates).data.dateList;
+    }
+
+    function isValidGpsData() {
+      return request.resource.data.keys().hasAll(['latitude', 'longitude', 'timestamp'])
+        && request.resource.data.keys().hasOnly([
+          'latitude', 'longitude', 'timestamp', 'accuracy', 'altitude', 'speed', 'heading'
+        ])
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.timestamp is string;
+    }
+
+    match /operator-users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /vehicle-users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /ride-requests/{requestId} {
+      allow create: if (isAdmin()
+        || (signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous'))
+        && request.resource.data.keys().hasOnly(['latitude', 'longitude', 'status', 'ownerUid', 'createdAt', 'expiresAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(16, 'm');
+      allow read: if isAdmin() || isVehicle() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow update: if (isAdmin() || isVehicle())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['active', 'completed', 'cancelled'];
+      allow delete: if isAdmin() || isVehicle() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /vehicle-state/current {
+      allow read: if true;
+      allow create, update: if (isAdmin() || isVehicle())
+        && request.resource.data.keys().hasOnly(['latitude', 'longitude', 'heading', 'speed', 'accuracy', 'updatedAt'])
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if isAdmin();
+    }
+
+    match /operation-status/current {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /settings/operation-event-templates {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /settings/active-route {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /schedules/{yearMonth} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /saved-routes/{routeId} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /date-index/dates {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAdmin()
+        || (isGpsDevice()
+          && request.resource.data.keys().hasOnly(['dateList'])
+          && request.resource.data.dateList is list
+          && request.resource.data.dateList.size() == 1
+          && request.resource.data.dateList[0] is string
+          && isRunId(request.resource.data.dateList[0]));
+      allow update: if isAdmin()
+        || (isGpsDevice()
+          && resource.data.dateList is list
+          && request.resource.data.dateList is list
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dateList'])
+          && request.resource.data.dateList.hasAll(resource.data.dateList)
+          && request.resource.data.dateList.size() == resource.data.dateList.size() + 1
+          && request.resource.data.dateList[resource.data.dateList.size()] is string
+          && isRunId(request.resource.data.dateList[resource.data.dateList.size()]));
+      allow delete: if false;
+    }
+
+    match /map-pins/{pinId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /simulation/{documentId} {
+      allow get: if documentId == 'current';
+      allow list: if false;
+      allow create, update: if documentId == 'current' && isAdmin();
+      allow delete: if false;
+    }
+
+    match /simulation-events/current {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 500
+        && request.resource.data.type in ['delay', 'stopped', 'notice']
+        && request.resource.data.status in ['active', 'resolved'];
+      allow delete: if false;
+    }
+
+    match /{runId}/{locationId} {
+      allow get, list: if isTrackedLocationCollection(runId);
+      allow create: if isGpsDevice()
+        && isTrackedLocationCollection(runId)
+        && isValidGpsData();
+      allow update, delete: if false;
+    }
+  }
+}

@@ -240,6 +240,9 @@ export default function OperatorHome() {
             <p style={{ color: "#6b7280", fontSize: 14 }}>
               カレンダーから日付を選択して、運行スケジュールを設定してください
             </p>
+            <button type="button" onClick={() => router.push("/operator/live")} style={{ marginTop: 16, padding: "10px 14px", border: 0, borderRadius: 6, background: "#047857", color: "white", fontWeight: 700, cursor: "pointer" }}>
+              車内運行画面を開く
+            </button>
           </div>
         </div>
 

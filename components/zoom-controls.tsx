@@ -5,10 +5,9 @@ import type { Map as LeafletMap } from "leaflet"
 interface ZoomControlsProps {
   map: LeafletMap | null
   onUserLocation: () => void
-  onVehicleLocation: () => void
 }
 
-export function ZoomControls({ map, onUserLocation, onVehicleLocation }: ZoomControlsProps) {
+export function ZoomControls({ map, onUserLocation }: ZoomControlsProps) {
   const handleZoomIn = () => {
     if (map) {
       map.zoomIn()
@@ -121,41 +120,6 @@ export function ZoomControls({ map, onUserLocation, onVehicleLocation }: ZoomCon
         </svg>
       </button>
 
-      {/* 車両位置ボタン（緑） */}
-      <button
-        onClick={onVehicleLocation}
-        style={{
-          width: "48px",
-          height: "48px",
-          borderRadius: "50%",
-          background: "linear-gradient(135deg, #00C950 0%, #00D492 100%)",
-          boxShadow: "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          border: "none",
-          cursor: "pointer",
-        }}
-        aria-label="車両位置"
-      >
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="white"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M5 17h-2v-6l2-5h9l4 5v6h-2" />
-          <circle cx="7" cy="17" r="2" />
-          <path d="M9 17h6" />
-          <circle cx="17" cy="17" r="2" />
-          <path d="M16 5l3 5" />
-          <path d="M5 11h11" />
-        </svg>
-      </button>
     </div>
   )
 }

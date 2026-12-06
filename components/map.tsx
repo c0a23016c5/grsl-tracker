@@ -1,22 +1,29 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import type { LocationData } from "@/lib/types"
+import type { LocationData, MapPin, RideRequest } from "@/lib/types"
 
 interface MapProps {
   locations: LocationData[]
   plannedRoute?: [number, number][]
   onMapReady?: (map: any) => void
   userLocation?: { lat: number; lng: number } | null
+  pins?: MapPin[]
+  onMapClick?: (location: { lat: number; lng: number }) => void
+  onPinClick?: (pin: MapPin) => void
+  rideRequests?: RideRequest[]
 }
 
-export default function Map({ locations, plannedRoute, onMapReady, userLocation }: MapProps) {
+export default function Map({ locations, plannedRoute, onMapReady, userLocation, pins = [], onMapClick, onPinClick, rideRequests = [] }: MapProps) {
   const mapRef = useRef<any | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const vehicleMarkerRef = useRef<any | null>(null)
   const routeLayerRef = useRef<any | null>(null)
   const leafletRef = useRef<any>(null)
   const userMarkerRef = useRef<any | null>(null)
+  const pinLayerRef = useRef<any | null>(null)
+  const rideRequestLayerRef = useRef<any | null>(null)
+  const shadowCounterRef = useRef(0)
   const lastValidHeadingRef = useRef<number>(0) // 最後の有効なheadingの値を保持（初期値は0）
   const [leafletReady, setLeafletReady] = useState(false)
 
@@ -64,6 +71,10 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation 
 
     mapRef.current = map
 
+    if (onMapClick) {
+      map.on("click", (event: any) => onMapClick({ lat: event.latlng.lat, lng: event.latlng.lng }))
+    }
+
     if (onMapReady) {
       onMapReady(map)
     }
@@ -77,11 +88,55 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation 
     return () => {
       clearTimeout(timeoutId)
       if (mapRef.current) {
+        if (onMapClick) mapRef.current.off("click")
         mapRef.current.remove()
         mapRef.current = null
       }
     }
-  }, [onMapReady, leafletReady])
+  }, [onMapReady, onMapClick, leafletReady])
+
+  useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return
+
+    if (pinLayerRef.current) {
+      pinLayerRef.current.remove()
+    }
+
+    const pinLayer = leafletRef.current.layerGroup()
+    pins.forEach((pin) => {
+      const marker = leafletRef.current
+        .marker([pin.latitude, pin.longitude])
+      marker.on("click", (event: any) => {
+        leafletRef.current.DomEvent.stopPropagation(event)
+        onPinClick?.(pin)
+      })
+      marker.addTo(pinLayer)
+    })
+    pinLayer.addTo(mapRef.current)
+    pinLayerRef.current = pinLayer
+  }, [onPinClick, pins])
+
+  useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return
+
+    rideRequestLayerRef.current?.remove()
+    const rideRequestLayer = leafletRef.current.layerGroup()
+    const rideRequestIcon = leafletRef.current.divIcon({
+      className: "ride-request-marker",
+      html: '<div style="width:30px;height:30px;border-radius:50%;background:#ef4444;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.35);color:white;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;">乗</div>',
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+    })
+
+    rideRequests.forEach((request) => {
+      leafletRef.current
+        .marker([request.latitude, request.longitude], { icon: rideRequestIcon })
+        .bindTooltip("乗車希望", { direction: "top", offset: [0, -12] })
+        .addTo(rideRequestLayer)
+    })
+    rideRequestLayer.addTo(mapRef.current)
+    rideRequestLayerRef.current = rideRequestLayer
+  }, [rideRequests])
 
   useEffect(() => {
     if (!mapRef.current || !leafletRef.current) return
@@ -270,7 +325,8 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation 
 
     // バスアイコンを作成（SVGを使用）
     // 一意なIDを生成してシャドウフィルターの競合を避ける
-    const shadowId = `shadow-${Math.random().toString(36).substr(2, 9)}`
+    shadowCounterRef.current += 1
+    const shadowId = `shadow-${shadowCounterRef.current}`
     
     // 進行方向の表示有無を判定（bearingがnullまたは0の場合は非表示）
     const showDirection = bearing !== null && bearing !== 0

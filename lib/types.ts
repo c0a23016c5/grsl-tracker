@@ -8,6 +8,26 @@ export interface LocationData {
   id?: string
 }
 
+export interface MapPin {
+  id: string
+  latitude: number
+  longitude: number
+  buildingName: string
+  description: string
+  photoUrl?: string
+  createdAt: string
+}
+
+export interface RideRequest {
+  id: string
+  latitude: number
+  longitude: number
+  status: "active" | "completed" | "cancelled"
+  ownerUid: string
+  createdAt: string
+  expiresAt: string
+}
+
 export interface RouteData {
   collectionName: string
   locations: LocationData[]
@@ -23,6 +43,15 @@ export interface SavedRoute {
 
 export interface ActiveRouteSettings {
   routeId: string
+  updatedAt: string
+}
+
+export interface VehicleState {
+  latitude: number
+  longitude: number
+  heading?: number
+  speed?: number
+  accuracy?: number
   updatedAt: string
 }
 
