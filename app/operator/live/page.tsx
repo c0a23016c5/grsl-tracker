@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Bell, LocateFixed, LogOut, MapPin as MapPinIcon, Radio, Volume2, VolumeX, X } from "lucide-react"
+import { Bell, LocateFixed, LogOut, MapPin as MapPinIcon, PanelLeft, Radio, Volume2, VolumeX, X } from "lucide-react"
 import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
 import { deleteExpiredRideRequests, getActiveRideRequests, getVehicleState, publishVehicleState, signOutOperator } from "@/lib/firebase"
@@ -58,6 +58,7 @@ export default function OperatorLivePage() {
   const [triggeredAlerts, setTriggeredAlerts] = useState<RideRequest[]>([])
   const [confirmedIds, setConfirmedIds] = useState<string[]>([])
   const [popupOpen, setPopupOpen] = useState(false)
+  const [consoleOpen, setConsoleOpen] = useState(true)
   const [isSharing, setIsSharing] = useState(true)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [error, setError] = useState("")
@@ -271,6 +272,16 @@ export default function OperatorLivePage() {
         />
       </div>
       <div className="fixed right-4 top-4 z-[1000] flex flex-col gap-3">
+        <button
+          type="button"
+          onClick={() => setConsoleOpen((open) => !open)}
+          aria-label={consoleOpen ? "運行パネルを閉じる" : "運行パネルを開く"}
+          aria-expanded={consoleOpen}
+          className="relative flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-slate-700 shadow-lg"
+        >
+          <PanelLeft size={24} />
+          {!consoleOpen && error && <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-red-600" />}
+        </button>
         <ZoomControls map={map} onUserLocation={centerOnOwnLocation} />
         <button
           type="button"
@@ -285,7 +296,7 @@ export default function OperatorLivePage() {
           )}
         </button>
       </div>
-      <section className="absolute left-4 top-4 z-[1000] w-[min(calc(100vw-96px),360px)] border-l-4 border-emerald-600 bg-white/95 p-4 shadow-xl backdrop-blur">
+      <section className={`absolute left-4 top-4 z-[1000] w-[min(calc(100vw-96px),360px)] border-l-4 border-emerald-600 bg-white/95 p-4 shadow-xl backdrop-blur ${consoleOpen ? "" : "hidden"}`}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">Vehicle console</p>
