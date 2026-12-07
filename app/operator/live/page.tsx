@@ -59,6 +59,7 @@ export default function OperatorLivePage() {
   const [confirmedIds, setConfirmedIds] = useState<string[]>([])
   const [popupOpen, setPopupOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(true)
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
   const [boarding, setBoarding] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(false)
@@ -320,7 +321,7 @@ export default function OperatorLivePage() {
             <h1 className="mt-1 text-xl font-bold text-slate-900">車内運行画面</h1>
             {demoMode && <p className="mt-1 text-xs font-bold text-orange-600">デモ表示（開発用・Firebase未接続）</p>}
           </div>
-          <button type="button" title="ログアウト" aria-label="ログアウト" onClick={() => void handleSignOut()} className="rounded border border-slate-300 p-2 text-slate-600 hover:bg-slate-100">
+          <button type="button" title="ログアウト" aria-label="ログアウト" onClick={() => setLogoutConfirmOpen(true)} className="rounded border border-slate-300 p-2 text-slate-600 hover:bg-slate-100">
             <LogOut size={18} />
           </button>
         </div>
@@ -350,6 +351,18 @@ export default function OperatorLivePage() {
           {!vehicle || stale ? "現在地を取得しています…" : nearest ? `最寄りの乗車待ち 約${nearest.distance}m${nearest.distance <= ALERT_RADIUS_METERS ? "（接近中）" : ""}` : "乗車待ちはいません"}
         </div>
       </div>
+      {logoutConfirmOpen && (
+        <div className="fixed inset-0 z-[3500] flex items-center justify-center bg-slate-950/50 p-5" onClick={() => setLogoutConfirmOpen(false)}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="logout-title" className="w-full max-w-sm bg-white p-6 text-center shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <h2 id="logout-title" className="text-xl font-bold text-slate-900">ログアウトしますか？</h2>
+            <p className="mt-2 text-sm text-slate-600">ログアウトすると、この端末の位置共有と乗車希望の通知が停止します。</p>
+            <div className="mt-6 flex gap-3">
+              <button type="button" autoFocus onClick={() => setLogoutConfirmOpen(false)} className="flex-1 rounded border border-slate-300 px-4 py-3 font-bold text-slate-700 hover:bg-slate-50">いいえ</button>
+              <button type="button" onClick={() => void handleSignOut()} className="flex-1 rounded bg-slate-900 px-4 py-3 font-bold text-white">はい</button>
+            </div>
+          </section>
+        </div>
+      )}
       {popupOpen && (
         <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-slate-950/50 p-5" onClick={() => setPopupOpen(false)}>
           <section
