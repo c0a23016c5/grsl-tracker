@@ -5,7 +5,7 @@ import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
 import { PassengerCount } from "@/components/passenger-count"
 import { RouteInfo } from "@/components/route-info"
-import { createRideRequest, getMapPins, getRealtimeLocations, getSavedRoute, getCurrentScheduleStatus, getDateCollections, getVehicleState } from "@/lib/firebase"
+import { cancelRideRequest, createRideRequest, getDisplayRoute, getMapPins, getRealtimeLocations, getCurrentScheduleStatus, getDateCollections, getVehicleState, watchRideRequest } from "@/lib/firebase"
 import type { LocationData, MapPin, DaySchedule, RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
 
@@ -19,6 +19,9 @@ export default function Home() {
   const [pins, setPins] = useState<MapPin[]>([])
   const [myRideRequest, setMyRideRequest] = useState<RideRequest | null>(null)
   const rideRequestActive = myRideRequest !== null && Date.parse(myRideRequest.expiresAt) > now
+  const remainingMinutes = myRideRequest ? Math.max(1, Math.ceil((Date.parse(myRideRequest.expiresAt) - now) / 60000)) : 0
+  const [rideNotice, setRideNotice] = useState("")
+  const [cancelling, setCancelling] = useState(false)
   const [locationError, setLocationError] = useState("")
   const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
   const [currentSchedule, setCurrentSchedule] = useState<DaySchedule | null>(null)
@@ -43,6 +46,16 @@ export default function Home() {
       window.localStorage.removeItem("myRideRequest")
     }
   }, [])
+
+  useEffect(() => {
+    if (!myRideRequest) return
+    return watchRideRequest(myRideRequest.id, (status) => {
+      if (status === "active") return
+      window.localStorage.removeItem("myRideRequest")
+      setMyRideRequest(null)
+      if (status === "completed") setRideNotice("乗車を確認しました。ご利用ありがとうございます。")
+    })
+  }, [myRideRequest?.id])
 
   useEffect(() => {
     const unsubscribePins = getMapPins(setPins)
@@ -221,30 +234,8 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-    const loadActiveRoute = async () => {
-      if (!isOperating || !currentSchedule || currentSchedule.routeType !== "循環ルート") {
-        setPlannedRoute([])
-        return
-      }
-
-      const routeId = currentSchedule.routeId
-
-      if (routeId) {
-        const savedRoute = await getSavedRoute(routeId)
-
-        if (savedRoute) {
-          const routeCoords: [number, number][] = savedRoute.points.map((p) => [p.lat, p.lng])
-          setPlannedRoute(routeCoords)
-        } else {
-          setPlannedRoute([])
-        }
-      } else {
-        setPlannedRoute([])
-      }
-    }
-
-    loadActiveRoute()
-  }, [isOperating, currentSchedule])
+    void getDisplayRoute().then(setPlannedRoute).catch(() => setPlannedRoute([]))
+  }, [])
 
   // ユーザーの現在位置を中心に
   const handleUserLocation = useCallback(() => {
@@ -308,6 +299,7 @@ export default function Home() {
     try {
       const request = await createRideRequest(location.lat, location.lng)
       setMyRideRequest(request)
+      setRideNotice("")
       window.localStorage.setItem("myRideRequest", JSON.stringify(request))
       setLocationError("")
     } catch (error) {
@@ -322,6 +314,21 @@ export default function Home() {
       setLocationError(message)
     }
   }, [rideRequestActive, userLocation])
+
+  const handleCancelRideRequest = useCallback(async () => {
+    if (!myRideRequest || cancelling) return
+    setCancelling(true)
+    try {
+      await cancelRideRequest(myRideRequest.id)
+      window.localStorage.removeItem("myRideRequest")
+      setMyRideRequest(null)
+      setRideNotice("乗車希望を取り消しました。")
+    } catch {
+      setLocationError("取り消せませんでした。通信状況を確認して再度お試しください。")
+    } finally {
+      setCancelling(false)
+    }
+  }, [myRideRequest, cancelling])
 
   const currentVehicleLocations = vehicleState
     ? now - Date.parse(vehicleState.updatedAt) <= 30000 ? [{ ...vehicleState, timestamp: vehicleState.updatedAt }] : []
@@ -397,14 +404,32 @@ export default function Home() {
           <strong>乗車希望</strong>
           <div style={{ marginTop: 8, fontSize: 13 }}>ボタンを押すと現在地を車内端末へ共有します。</div>
           <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5, color: "#64748b" }}>送信した地点は車内端末だけに共有され、15分後に自動で削除されます。</div>
-          <button
-            type="button"
-            onClick={() => void handleRideRequest()}
-            disabled={rideRequestActive}
-            style={{ width: "100%", marginTop: 12, padding: "10px 12px", border: 0, borderRadius: 8, background: rideRequestActive ? "#94a3b8" : "#f97316", color: "white", fontWeight: 700, cursor: rideRequestActive ? "default" : "pointer" }}
-          >
-            {rideRequestActive ? "乗車希望中（15分）" : "乗りたいボタン"}
-          </button>
+          {rideRequestActive && myRideRequest ? (
+            <>
+              <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 8, background: "#fff7ed", border: "1px solid #fdba74", color: "#9a3412", fontWeight: 700, textAlign: "center" }}>
+                乗車希望中（あと約{remainingMinutes}分）
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCancelRideRequest()}
+                disabled={cancelling}
+                style={{ width: "100%", marginTop: 8, padding: "10px 12px", border: "1px solid #cbd5e1", borderRadius: 8, background: "white", color: "#334155", fontWeight: 700, cursor: cancelling ? "default" : "pointer" }}
+              >
+                {cancelling ? "取り消し中…" : "取り消す"}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleRideRequest()}
+              style={{ width: "100%", marginTop: 12, padding: "10px 12px", border: 0, borderRadius: 8, background: "#f97316", color: "white", fontWeight: 700, cursor: "pointer" }}
+            >
+              乗りたいボタン
+            </button>
+          )}
+          {rideNotice && !rideRequestActive && (
+            <div style={{ marginTop: 8, fontSize: 13, color: "#166534", fontWeight: 600 }}>{rideNotice}</div>
+          )}
           <a href="/operator/login" style={{ display: "block", marginTop: 12, textAlign: "right", color: "#475569", fontSize: 12, textDecoration: "underline" }}>
             車内端末ログイン
           </a>

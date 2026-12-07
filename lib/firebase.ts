@@ -208,6 +208,38 @@ export function getVehicleState(
   )
 }
 
+export async function cancelRideRequest(requestId: string): Promise<void> {
+  await deleteDoc(doc(db, "ride-requests", requestId))
+}
+
+export async function setRideRequestStatus(requestId: string, status: "completed" | "cancelled"): Promise<void> {
+  await updateDoc(doc(db, "ride-requests", requestId), { status })
+}
+
+// 削除済み・期限切れで読めなくなった場合も"gone"として扱う
+export function watchRideRequest(requestId: string, callback: (status: RideRequest["status"] | "gone") => void): () => void {
+  return listenToDocument(
+    doc(db, "ride-requests", requestId),
+    (snapshot) => callback(snapshot.exists() ? (snapshot.data().status as RideRequest["status"]) : "gone"),
+    () => callback("gone"),
+  )
+}
+
+// 当日の予定に循環ルートがない日は最新の循環ルートを表示する
+const DEFAULT_LOOP_ROUTE_ID = "循環ルート(最新)"
+
+export async function getDisplayRoute(): Promise<[number, number][]> {
+  const today = new Date()
+  const yearMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`
+  const dateStr = `${yearMonth}-${String(today.getDate()).padStart(2, "0")}`
+  const schedule = await getMonthSchedule(yearMonth)
+  const entries = schedule?.[dateStr]
+  const daySchedules = Array.isArray(entries) ? entries : entries ? [entries] : []
+  const scheduled = daySchedules.find((entry) => entry.isOperating && entry.routeType === "循環ルート" && entry.routeId)
+  const route = await getSavedRoute(scheduled?.routeId ?? DEFAULT_LOOP_ROUTE_ID)
+  return route?.points.map((point) => [point.lat, point.lng] as [number, number]) ?? []
+}
+
 export async function deleteExpiredRideRequests(): Promise<void> {
   const expiredQuery = query(
     collection(db, "ride-requests"),

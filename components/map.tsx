@@ -26,6 +26,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
   const shadowCounterRef = useRef(0)
   const lastValidHeadingRef = useRef<number>(0) // 最後の有効なheadingの値を保持（初期値は0）
   const [leafletReady, setLeafletReady] = useState(false)
+  const [mapReady, setMapReady] = useState(false)
 
   useEffect(() => {
     const loadLeaflet = async () => {
@@ -70,6 +71,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
     }).addTo(map)
 
     mapRef.current = map
+    setMapReady(true)
 
     if (onMapClick) {
       map.on("click", (event: any) => onMapClick({ lat: event.latlng.lat, lng: event.latlng.lng }))
@@ -91,6 +93,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
         if (onMapClick) mapRef.current.off("click")
         mapRef.current.remove()
         mapRef.current = null
+        setMapReady(false)
       }
     }
   }, [onMapReady, onMapClick, leafletReady])
@@ -114,7 +117,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
     })
     pinLayer.addTo(mapRef.current)
     pinLayerRef.current = pinLayer
-  }, [onPinClick, pins])
+  }, [onPinClick, pins, mapReady])
 
   useEffect(() => {
     if (!mapRef.current || !leafletRef.current) return
@@ -136,7 +139,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
     })
     rideRequestLayer.addTo(mapRef.current)
     rideRequestLayerRef.current = rideRequestLayer
-  }, [rideRequests])
+  }, [rideRequests, mapReady])
 
   useEffect(() => {
     if (!mapRef.current || !leafletRef.current) return
@@ -177,7 +180,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
         mapRef.current.off("zoomend", updateRouteStyle)
       }
     }
-  }, [plannedRoute])
+  }, [plannedRoute, mapReady])
 
   useEffect(() => {
     if (!mapRef.current || locations.length === 0 || !leafletRef.current) return
@@ -409,7 +412,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
         })
         .addTo(mapRef.current)
     }
-  }, [locations])
+  }, [locations, mapReady])
 
   useEffect(() => {
     if (!mapRef.current || !userLocation || !leafletRef.current) {
@@ -441,7 +444,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
         })
         .addTo(mapRef.current)
     }
-  }, [userLocation])
+  }, [userLocation, mapReady])
 
   return (
     <div

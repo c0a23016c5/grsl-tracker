@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Bell, LocateFixed, LogOut, MapPin as MapPinIcon, PanelLeft, Radio, Volume2, VolumeX, X } from "lucide-react"
+import { Bell, LogOut, PanelLeft, X } from "lucide-react"
 import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
-import { deleteExpiredRideRequests, getActiveRideRequests, getVehicleState, publishVehicleState, signOutOperator } from "@/lib/firebase"
+import { deleteExpiredRideRequests, getActiveRideRequests, getDisplayRoute, getVehicleState, publishVehicleState, setRideRequestStatus, signOutOperator } from "@/lib/firebase"
 import { isDemoRequest } from "@/lib/demo-mode"
 import type { RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
@@ -59,7 +59,8 @@ export default function OperatorLivePage() {
   const [confirmedIds, setConfirmedIds] = useState<string[]>([])
   const [popupOpen, setPopupOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(true)
-  const [isSharing, setIsSharing] = useState(true)
+  const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
+  const [boarding, setBoarding] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [error, setError] = useState("")
   const [now, setNow] = useState(Date.now())
@@ -106,10 +107,13 @@ export default function OperatorLivePage() {
   }, [])
 
   useEffect(() => {
-    if (!isSharing || isDemoRequest()) return
+    void getDisplayRoute().then(setPlannedRoute).catch(() => setPlannedRoute([]))
+  }, [])
+
+  useEffect(() => {
+    if (isDemoRequest()) return
     if (!navigator.geolocation) {
       setError("この端末は位置情報に対応していません。")
-      setIsSharing(false)
       return
     }
 
@@ -132,7 +136,6 @@ export default function OperatorLivePage() {
       },
       (failure) => {
         setError(failure.code === 1 ? "位置情報の利用が許可されていません。端末設定で許可してください。" : "車両の現在地を取得できません。")
-        setIsSharing(false)
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     )
@@ -141,7 +144,7 @@ export default function OperatorLivePage() {
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
     }
-  }, [isSharing])
+  }, [])
 
   useEffect(() => {
     if (!vehicle) {
@@ -206,14 +209,6 @@ export default function OperatorLivePage() {
     }
   }
 
-  async function enableAudio() {
-    const context = audioContextRef.current || new AudioContext()
-    audioContextRef.current = context
-    await context.resume()
-    setAudioEnabled(true)
-    ringAlarm(context)
-  }
-
   const centerOnOwnLocation = useCallback(() => {
     if (!map) return
     const own = ownLocationRef.current
@@ -244,6 +239,27 @@ export default function OperatorLivePage() {
     window.speechSynthesis?.cancel()
   }
 
+  const requestsByDistance = vehicle && !stale
+    ? visibleRequests.map((request) => ({ request, distance: Math.round(distanceInMeters(vehicle, request)) })).sort((a, b) => a.distance - b.distance)
+    : []
+  const nearest = requestsByDistance[0]
+  const nearCount = requestsByDistance.filter(({ distance }) => distance <= ALERT_RADIUS_METERS).length
+
+  async function markBoarded(request: RideRequest, distance: number | null) {
+    const label = distance === null ? "" : `（約${distance}m）`
+    if (boarding || !window.confirm(`この乗車希望${label}を乗車済みにしますか？`)) return
+    setBoarding(true)
+    try {
+      if (demoMode) setRequests((current) => current.filter((item) => item.id !== request.id))
+      else await setRideRequestStatus(request.id, "completed")
+      confirmAlerts([request.id])
+    } catch {
+      setError("乗車済みにできませんでした。通信状況と権限を確認してください。")
+    } finally {
+      setBoarding(false)
+    }
+  }
+
   useEffect(() => {
     // ブラウザの自動再生制限のため、最初のタップで音声を有効化する
     const unlock = () => {
@@ -269,6 +285,7 @@ export default function OperatorLivePage() {
           locations={mapLocations}
           userLocation={vehicle && !stale ? { lat: vehicle.latitude, lng: vehicle.longitude } : null}
           rideRequests={visibleRequests}
+          plannedRoute={plannedRoute}
         />
       </div>
       <div className="fixed right-4 top-4 z-[1000] flex flex-col gap-3">
@@ -308,32 +325,31 @@ export default function OperatorLivePage() {
           </button>
         </div>
         <div className="mt-4 flex items-center gap-2 text-sm font-semibold">
-          <span className={`h-2.5 w-2.5 rounded-full ${isSharing && !stale ? "bg-emerald-500" : "bg-slate-400"}`} />
-          <span>{isSharing && !stale ? "現在地を共有中" : stale ? "位置情報が停止中" : "最後の位置を表示中"}</span>
+          <span className={`h-2.5 w-2.5 rounded-full ${vehicle && !stale ? "bg-emerald-500" : "bg-slate-400"}`} />
+          <span>{!vehicle ? "現在地を取得しています…" : stale ? "位置情報が停止中" : "現在地を共有中"}</span>
         </div>
         {vehicle && <p className="mt-1 text-xs text-slate-500">最終更新 {new Date(vehicle.updatedAt).toLocaleTimeString("ja-JP")}{stale ? "・30秒以上更新なし" : ""}</p>}
         <button
           type="button"
-          onClick={() => { setError(""); setIsSharing((sharing) => !sharing) }}
-          className={`mt-4 flex w-full items-center justify-center gap-2 rounded px-4 py-3 font-bold text-white ${isSharing ? "bg-slate-700" : "bg-emerald-700"}`}
+          onClick={() => nearest && void markBoarded(nearest.request, nearest.distance)}
+          disabled={!nearest || boarding}
+          className="mt-4 w-full rounded bg-emerald-700 px-4 py-3 font-bold text-white disabled:opacity-40"
         >
-          {isSharing ? <LocateFixed size={18} /> : <Radio size={18} />}
-          {isSharing ? "位置共有を停止" : "現在地の共有を開始"}
+          {nearest ? `乗車済み（最寄り 約${nearest.distance}m）` : "乗車済み"}
         </button>
-        <button type="button" onClick={() => void enableAudio()} className="mt-2 flex w-full items-center justify-center gap-2 rounded border border-slate-300 px-4 py-2.5 font-semibold text-slate-700 hover:bg-slate-50">
-          {audioEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-          {audioEnabled ? "通知音を確認" : "通知音を有効化"}
-        </button>
-        <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 text-sm">
-          <div><p className="text-slate-500">乗車希望</p><p className="text-xl font-bold text-slate-900">{visibleRequests.length}<span className="ml-1 text-sm font-medium">件</span></p></div>
-          <div><p className="text-slate-500">120m以内</p><p className="text-xl font-bold text-orange-700">{vehicle && !stale ? visibleRequests.filter((request) => distanceInMeters(vehicle, request) <= ALERT_RADIUS_METERS).length : 0}<span className="ml-1 text-sm font-medium">件</span></p></div>
+        <div className="mt-4 border-t border-slate-200 pt-3">
+          <p className="text-sm text-slate-500">乗車待ちのお客様</p>
+          <p className="text-3xl font-bold text-slate-900">{visibleRequests.length}<span className="ml-1 text-base font-medium">人</span></p>
+          <p className="text-sm font-semibold text-orange-700">うち120m以内 {nearCount}人</p>
         </div>
-        <p className="mt-2 text-xs text-slate-500">接近通知は120m地点で作動（時速15kmなら約29秒前）</p>
+        {!audioEnabled && <p className="mt-2 text-xs text-amber-700">画面を一度タップすると通知音が有効になります。</p>}
         {error && <p role="alert" className="mt-3 rounded bg-red-50 p-2 text-sm text-red-800">{error}</p>}
-        <div className="mt-4 flex gap-2 border-t border-slate-200 pt-3">
-          <a href="/" className="flex flex-1 items-center justify-center gap-1 rounded border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"><MapPinIcon size={16} />利用者画面</a>
-        </div>
       </section>
+      <div className="fixed bottom-4 left-1/2 z-[1000] -translate-x-1/2">
+        <div className={`whitespace-nowrap rounded-full px-5 py-3 text-base font-bold shadow-lg ${nearest && nearest.distance <= ALERT_RADIUS_METERS ? "bg-red-600 text-white" : "bg-white/95 text-slate-800"}`}>
+          {!vehicle || stale ? "現在地を取得しています…" : nearest ? `最寄りの乗車待ち 約${nearest.distance}m${nearest.distance <= ALERT_RADIUS_METERS ? "（接近中）" : ""}` : "乗車待ちはいません"}
+        </div>
+      </div>
       {popupOpen && (
         <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-slate-950/50 p-5" onClick={() => setPopupOpen(false)}>
           <section
@@ -360,11 +376,14 @@ export default function OperatorLivePage() {
                         <p className="text-lg font-bold text-slate-900">{distance === null ? "距離を測定中" : `約${distance}m`}</p>
                         <p className="text-xs text-slate-500">地図の赤い「乗」マーク・{new Date(alert.createdAt).toLocaleTimeString("ja-JP")}に送信</p>
                       </div>
-                      {confirmed ? (
-                        <span className="text-sm font-semibold text-emerald-700">確認済み</span>
-                      ) : (
-                        <button type="button" onClick={() => confirmAlerts([alert.id])} className="rounded bg-slate-900 px-4 py-2 font-bold text-white">確認済み</button>
-                      )}
+                      <div className="flex flex-col items-stretch gap-2">
+                        {confirmed ? (
+                          <span className="text-center text-sm font-semibold text-emerald-700">確認済み</span>
+                        ) : (
+                          <button type="button" onClick={() => confirmAlerts([alert.id])} className="rounded bg-slate-900 px-4 py-2 font-bold text-white">確認済み</button>
+                        )}
+                        <button type="button" onClick={() => void markBoarded(alert, distance)} disabled={boarding} className="rounded border border-emerald-700 px-4 py-2 font-bold text-emerald-700 disabled:opacity-40">乗車済み</button>
+                      </div>
                     </li>
                   )
                 })}
