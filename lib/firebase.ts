@@ -240,6 +240,23 @@ export async function getDisplayRoute(): Promise<[number, number][]> {
   return route?.points.map((point) => [point.lat, point.lng] as [number, number]) ?? []
 }
 
+export async function getDisplayRoutes(): Promise<{ name: string; color: string; points: [number, number][] }[]> {
+  const routes = [
+    { id: "循環ルート(最新)", name: "循環ルート", color: "#2563eb" },
+    { id: "オレンジルート", name: "オレンジルート", color: "#f97316" },
+  ]
+  const savedRoutes = await Promise.all(routes.map(({ id }) => getSavedRoute(id)))
+  return routes.flatMap((route, index) => {
+    const savedRoute = savedRoutes[index]
+    if (!savedRoute) return []
+    return [{
+      name: route.name,
+      color: route.color,
+      points: savedRoute.points.map((point) => [point.lat, point.lng] as [number, number]),
+    }]
+  })
+}
+
 export async function deleteExpiredRideRequests(): Promise<void> {
   const expiredQuery = query(
     collection(db, "ride-requests"),

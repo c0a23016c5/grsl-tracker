@@ -6,6 +6,7 @@ import type { LocationData, MapPin, RideRequest } from "@/lib/types"
 interface MapProps {
   locations: LocationData[]
   plannedRoute?: [number, number][]
+  routeOverlays?: { name: string; color: string; points: [number, number][] }[]
   onMapReady?: (map: any) => void
   userLocation?: { lat: number; lng: number } | null
   pins?: MapPin[]
@@ -14,7 +15,7 @@ interface MapProps {
   rideRequests?: RideRequest[]
 }
 
-export default function Map({ locations, plannedRoute, onMapReady, userLocation, pins = [], onMapClick, onPinClick, rideRequests = [] }: MapProps) {
+export default function Map({ locations, plannedRoute, routeOverlays, onMapReady, userLocation, pins = [], onMapClick, onPinClick, rideRequests = [] }: MapProps) {
   const mapRef = useRef<any | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const vehicleMarkerRef = useRef<any | null>(null)
@@ -150,8 +151,12 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
       routeLayerRef.current = null
     }
 
-    // ルートが空の場合はここで終了
-    if (!plannedRoute || plannedRoute.length === 0) {
+    const routes = routeOverlays?.length
+      ? routeOverlays
+      : plannedRoute?.length
+        ? [{ name: "運行ルート", color: "#2B7FFF", points: plannedRoute }]
+        : []
+    if (routes.length === 0) {
       return
     }
 
@@ -159,16 +164,16 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
       if (!mapRef.current || !routeLayerRef.current) return
       const zoom = mapRef.current.getZoom()
       const weight = Math.max(4, Math.min(14, 4 + (zoom - 15) * 2))
-      routeLayerRef.current.setStyle({ weight })
+      routeLayerRef.current.eachLayer((layer: any) => layer.setStyle({ weight }))
     }
 
-    const routeLayer = leafletRef.current
-      .polyline(plannedRoute, {
-        color: "#2B7FFF",
+    const routeLayer = leafletRef.current.featureGroup(routes.map((route) =>
+      leafletRef.current.polyline(route.points, {
+        color: route.color,
         weight: 4,
         opacity: 0.8,
-      })
-      .addTo(mapRef.current)
+      }).bindTooltip(route.name, { sticky: true }),
+    )).addTo(mapRef.current)
 
     routeLayerRef.current = routeLayer
 
@@ -180,7 +185,7 @@ export default function Map({ locations, plannedRoute, onMapReady, userLocation,
         mapRef.current.off("zoomend", updateRouteStyle)
       }
     }
-  }, [plannedRoute, mapReady])
+  }, [plannedRoute, routeOverlays, mapReady])
 
   useEffect(() => {
     if (!mapRef.current || locations.length === 0 || !leafletRef.current) return

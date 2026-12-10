@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { Bell, LogOut, PanelLeft, X } from "lucide-react"
 import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
-import { deleteExpiredRideRequests, getActiveRideRequests, getDisplayRoute, getVehicleState, publishVehicleState, setRideRequestStatus, signOutOperator } from "@/lib/firebase"
+import { deleteExpiredRideRequests, getActiveRideRequests, getDisplayRoutes, getVehicleState, publishVehicleState, setRideRequestStatus, signOutOperator } from "@/lib/firebase"
 import { isDemoRequest } from "@/lib/demo-mode"
 import type { RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
@@ -60,7 +60,7 @@ export default function OperatorLivePage() {
   const [popupOpen, setPopupOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(true)
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
-  const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
+  const [routeOverlays, setRouteOverlays] = useState<{ name: string; color: string; points: [number, number][] }[]>([])
   const [boarding, setBoarding] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [error, setError] = useState("")
@@ -108,7 +108,7 @@ export default function OperatorLivePage() {
   }, [])
 
   useEffect(() => {
-    void getDisplayRoute().then(setPlannedRoute).catch(() => setPlannedRoute([]))
+    void getDisplayRoutes().then(setRouteOverlays).catch(() => setRouteOverlays([]))
   }, [])
 
   useEffect(() => {
@@ -286,7 +286,7 @@ export default function OperatorLivePage() {
           locations={mapLocations}
           userLocation={vehicle && !stale ? { lat: vehicle.latitude, lng: vehicle.longitude } : null}
           rideRequests={visibleRequests}
-          plannedRoute={plannedRoute}
+          routeOverlays={routeOverlays}
         />
       </div>
       <div className="fixed right-4 top-4 z-[1000] flex flex-col gap-3">
@@ -330,6 +330,11 @@ export default function OperatorLivePage() {
           <span>{!vehicle ? "現在地を取得しています…" : stale ? "位置情報が停止中" : "現在地を共有中"}</span>
         </div>
         {vehicle && <p className="mt-1 text-xs text-slate-500">最終更新 {new Date(vehicle.updatedAt).toLocaleTimeString("ja-JP")}{stale ? "・30秒以上更新なし" : ""}</p>}
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+          {routeOverlays.map((route) => (
+            <span key={route.name} className="inline-flex items-center gap-1"><span className="h-[3px] w-4" style={{ backgroundColor: route.color }} />{route.name}</span>
+          ))}
+        </div>
         <button
           type="button"
           onClick={() => nearest && void markBoarded(nearest.request, nearest.distance)}

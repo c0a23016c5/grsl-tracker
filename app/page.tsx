@@ -5,7 +5,7 @@ import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
 import { PassengerCount } from "@/components/passenger-count"
 import { RouteInfo } from "@/components/route-info"
-import { cancelRideRequest, createRideRequest, getDisplayRoute, getMapPins, getRealtimeLocations, getCurrentScheduleStatus, getDateCollections, getVehicleState, watchRideRequest } from "@/lib/firebase"
+import { cancelRideRequest, createRideRequest, getDisplayRoutes, getMapPins, getRealtimeLocations, getCurrentScheduleStatus, getDateCollections, getVehicleState, watchRideRequest } from "@/lib/firebase"
 import type { LocationData, MapPin, DaySchedule, RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
 
@@ -23,7 +23,7 @@ export default function Home() {
   const [rideNotice, setRideNotice] = useState("")
   const [cancelling, setCancelling] = useState(false)
   const [locationError, setLocationError] = useState("")
-  const [plannedRoute, setPlannedRoute] = useState<[number, number][]>([])
+  const [routeOverlays, setRouteOverlays] = useState<{ name: string; color: string; points: [number, number][] }[]>([])
   const [currentSchedule, setCurrentSchedule] = useState<DaySchedule | null>(null)
   const [isOperating, setIsOperating] = useState<boolean>(false)
   const [nextOperation, setNextOperation] = useState<{
@@ -234,7 +234,7 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-    void getDisplayRoute().then(setPlannedRoute).catch(() => setPlannedRoute([]))
+    void getDisplayRoutes().then(setRouteOverlays).catch(() => setRouteOverlays([]))
   }, [])
 
   // ユーザーの現在位置を中心に
@@ -341,7 +341,7 @@ export default function Home() {
           locations={currentVehicleLocations}
           onMapReady={setMap}
           userLocation={userLocation}
-          plannedRoute={plannedRoute} // Simplified - route already controlled by useEffect
+          routeOverlays={routeOverlays}
           pins={pins}
           rideRequests={rideRequestActive && myRideRequest ? [myRideRequest] : []}
         />
@@ -350,43 +350,6 @@ export default function Home() {
       {locationError && (
         <div style={{ position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 10001, maxWidth: "min(90vw, 640px)", padding: "10px 14px", borderRadius: 8, background: "#fff7ed", border: "1px solid #fb923c", color: "#9a3412", fontSize: 13, boxShadow: "0 2px 8px rgba(0,0,0,.16)" }}>
           {locationError}
-        </div>
-      )}
-
-      {!isOperating && nextOperation && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            backgroundColor: "rgba(255, 255, 255, 0.85)",
-            zIndex: 2,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            pointerEvents: "none",
-          }}
-        >
-          <div
-            style={{
-              textAlign: "center",
-              padding: "32px",
-              color: "#000",
-              // PC と同じサンセリフ系フォントスタックを明示的に指定
-              fontFamily:
-                '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-            }}
-          >
-            <div style={{ fontSize: "25px", fontWeight: "500", lineHeight: "1.6" }}>次回の運行は</div>
-            <div style={{ fontSize: "29px", fontWeight: "700", marginTop: "8px", lineHeight: "1.4" }}>
-              {nextOperation.date}({nextOperation.dayOfWeek}){nextOperation.startTime}~{nextOperation.endTime}
-            </div>
-            <div style={{ fontSize: "23px", fontWeight: "600", marginTop: "8px", color: "#1f2937" }}>
-              {nextOperation.routeType}
-            </div>
-            <div style={{ fontSize: "23px", marginTop: "16px", color: "#000" }}>
-              スタート地点は{nextOperation.startLocation}です
-            </div>
-          </div>
         </div>
       )}
 
@@ -404,6 +367,13 @@ export default function Home() {
           <strong>乗車希望</strong>
           <div style={{ marginTop: 8, fontSize: 13 }}>ボタンを押すと現在地を車内端末へ共有します。</div>
           <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5, color: "#64748b" }}>送信した地点は車内端末だけに共有され、15分後に自動で削除されます。</div>
+          <div style={{ display: "flex", gap: 12, marginTop: 8, fontSize: 11, color: "#475569" }}>
+            {routeOverlays.map((route) => (
+              <span key={route.name} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span style={{ width: 14, height: 3, background: route.color }} />{route.name}
+              </span>
+            ))}
+          </div>
           {rideRequestActive && myRideRequest ? (
             <>
               <div style={{ marginTop: 12, padding: "10px 12px", borderRadius: 8, background: "#fff7ed", border: "1px solid #fdba74", color: "#9a3412", fontWeight: 700, textAlign: "center" }}>

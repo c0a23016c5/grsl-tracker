@@ -7,6 +7,7 @@ import type { Map as LeafletMap } from "leaflet"
 interface MapProps {
   locations: LocationData[]
   plannedRoute?: [number, number][]
+  routeOverlays?: { name: string; color: string; points: [number, number][] }[]
   onMapReady?: (map: LeafletMap) => void
   userLocation?: { lat: number; lng: number } | null
   pins?: MapPin[]
