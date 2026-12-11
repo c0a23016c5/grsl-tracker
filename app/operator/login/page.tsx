@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { auth, getOperatorRole, signInOperator, signOutOperator } from "@/lib/firebase"
+import { activateNotificationAudio } from "@/lib/notification-audio"
 
 export default function OperatorLoginPage() {
   const router = useRouter()
@@ -19,6 +20,7 @@ export default function OperatorLoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const audioReady = activateNotificationAudio()
     setSubmitting(true)
     setError("")
     try {
@@ -30,6 +32,7 @@ export default function OperatorLoginPage() {
         setError(`ログインは成功しましたが、このアカウント(UID: ${uid})がFirestoreの operator-users または vehicle-users に登録されていません。`)
         return
       }
+      await audioReady
       router.replace("/operator/live")
     } catch (failure) {
       const code = (failure as { code?: string }).code

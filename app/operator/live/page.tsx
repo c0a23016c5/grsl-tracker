@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Bell, LogOut, PanelLeft, X } from "lucide-react"
+import { Bell, LogOut, PanelLeft, VolumeX, X } from "lucide-react"
 import { MapWrapper } from "@/components/map-wrapper"
 import { ZoomControls } from "@/components/zoom-controls"
 import { deleteExpiredRideRequests, getActiveRideRequests, getDisplayRoutes, getVehicleState, publishVehicleState, setRideRequestStatus, signOutOperator } from "@/lib/firebase"
 import { isDemoRequest } from "@/lib/demo-mode"
+import { activateNotificationAudio, getNotificationAudioContext } from "@/lib/notification-audio"
 import type { RideRequest, VehicleState } from "@/lib/types"
 import type { Map as LeafletMap } from "leaflet"
 
@@ -44,7 +45,6 @@ function distanceToSegmentMeters(point: Coordinate, start: Coordinate, end: Coor
 
 export default function OperatorLivePage() {
   const router = useRouter()
-  const audioContextRef = useRef<AudioContext | null>(null)
   const watchIdRef = useRef<number | null>(null)
   const lastPublishRef = useRef<{ at: number; point: Coordinate } | null>(null)
   const ownLocationRef = useRef<Coordinate | null>(null)
@@ -197,8 +197,8 @@ export default function OperatorLivePage() {
 
   function playArrivalSound(announce = false) {
     navigator.vibrate?.([400, 150, 400, 150, 800])
-    const context = audioContextRef.current
-    if (!context || !audioEnabled) return
+    const context = getNotificationAudioContext()
+    if (!context || context.state !== "running" || !audioEnabled) return
     ringAlarm(context)
     if (announce && "speechSynthesis" in window) {
       window.setTimeout(() => {
@@ -262,14 +262,11 @@ export default function OperatorLivePage() {
   }
 
   useEffect(() => {
-    // ブラウザの自動再生制限のため、最初のタップで音声を有効化する
-    const unlock = () => {
-      const context = audioContextRef.current || new AudioContext()
-      audioContextRef.current = context
-      void context.resume().then(() => setAudioEnabled(true))
-    }
-    window.addEventListener("pointerdown", unlock, { once: true })
-    return () => window.removeEventListener("pointerdown", unlock)
+    const context = getNotificationAudioContext()
+    const syncAudioState = () => setAudioEnabled(context?.state === "running")
+    syncAudioState()
+    context?.addEventListener("statechange", syncAudioState)
+    return () => context?.removeEventListener("statechange", syncAudioState)
   }, [])
 
   useEffect(() => {
@@ -348,7 +345,11 @@ export default function OperatorLivePage() {
           <p className="text-3xl font-bold text-slate-900">{visibleRequests.length}<span className="ml-1 text-base font-medium">人</span></p>
           <p className="text-sm font-semibold text-orange-700">うち120m以内 {nearCount}人</p>
         </div>
-        {!audioEnabled && <p className="mt-2 text-xs text-amber-700">画面を一度タップすると通知音が有効になります。</p>}
+        {!audioEnabled && (
+          <button type="button" onClick={() => void activateNotificationAudio().then(setAudioEnabled)} className="mt-3 flex w-full items-center justify-center gap-2 rounded border border-amber-400 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+            <VolumeX size={16} />音が出ない場合はタップして有効化
+          </button>
+        )}
         {error && <p role="alert" className="mt-3 rounded bg-red-50 p-2 text-sm text-red-800">{error}</p>}
       </section>
       <div className="fixed bottom-4 left-1/2 z-[1000] -translate-x-1/2">
